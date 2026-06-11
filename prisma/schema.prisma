@@ -1,0 +1,247 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+}
+
+enum SourceStatus {
+  ACTIVE
+  PAUSED
+  ERROR
+}
+
+enum ArticleStatus {
+  PENDING_SUMMARY
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum SummaryStatus {
+  DRAFT
+  APPROVED
+  REJECTED
+}
+
+enum NewsletterStatus {
+  DRAFT
+  GENERATED
+  SENT
+  ARCHIVED
+}
+
+enum ExtractionStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL_FAILED
+  FAILED
+}
+
+enum ExtractionTrigger {
+  MANUAL
+  CRON
+  SEED
+}
+
+enum SubscriberStatus {
+  ACTIVE
+  UNSUBSCRIBED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(ADMIN)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  approvedSummaries ArticleSummary[] @relation("SummaryApprover")
+  newsletters       Newsletter[]
+  extractionRuns    ExtractionRun[]
+
+  @@map("users")
+}
+
+model NewsSource {
+  id            String       @id @default(cuid())
+  name          String
+  url           String       @unique
+  rssFeedUrl    String?      @map("rss_feed_url")
+  category      String
+  countryMarket String       @map("country_market")
+  active        Boolean      @default(true)
+  status        SourceStatus @default(ACTIVE)
+  notes         String?
+  lastFetchedAt DateTime?    @map("last_fetched_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  articles       Article[]
+  extractionRuns ExtractionRun[]
+
+  @@index([active, status])
+  @@map("news_sources")
+}
+
+model Article {
+  id                String        @id @default(cuid())
+  sourceId          String        @map("source_id")
+  title             String
+  author            String?
+  sourceUrl         String        @map("source_url")
+  canonicalUrl      String        @unique @map("canonical_url")
+  normalizedUrl     String        @unique @map("normalized_url")
+  publishedAt       DateTime?     @map("published_at")
+  excerpt           String?
+  contentHash       String?       @map("content_hash")
+  relevanceScore    Float         @default(0) @map("relevance_score")
+  relevanceCategory String?       @map("relevance_category")
+  tags              String[]      @default([])
+  status            ArticleStatus @default(PENDING_SUMMARY)
+  rejectionReason   String?       @map("rejection_reason")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  source      NewsSource        @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  summaries   ArticleSummary[]
+  newsletters NewsletterItem[]
+
+  @@index([sourceId, publishedAt])
+  @@index([status])
+  @@index([relevanceScore])
+  @@map("articles")
+}
+
+model ArticleSummary {
+  id                String        @id @default(cuid())
+  articleId         String        @map("article_id")
+  version           Int           @default(1)
+  headline          String
+  summary           String
+  whyThisMatters    String        @map("why_this_matters")
+  emailMessage      String        @map("email_message")
+  tags              String[]      @default([])
+  sourceAttribution String        @map("source_attribution")
+  originalUrl       String        @map("original_url")
+  aiModelUsed       String        @map("ai_model_used")
+  status            SummaryStatus @default(DRAFT)
+  approvedByAdmin   Boolean       @default(false) @map("approved_by_admin")
+  approvedById      String?       @map("approved_by_id")
+  approvedAt        DateTime?     @map("approved_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  article      Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  approvedBy   User?            @relation("SummaryApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  newsletters  NewsletterItem[]
+
+  @@unique([articleId, version])
+  @@index([status])
+  @@map("article_summaries")
+}
+
+model Newsletter {
+  id              String           @id @default(cuid())
+  title           String
+  status          NewsletterStatus @default(DRAFT)
+  subjectOptions  String[]         @default([]) @map("subject_options")
+  selectedSubject String?          @map("selected_subject")
+  previewText     String           @map("preview_text")
+  opening         String
+  closingCta      String           @map("closing_cta")
+  plainText       String           @map("plain_text")
+  html            String
+  generatedById   String?          @map("generated_by_id")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  generatedBy User?            @relation(fields: [generatedById], references: [id], onDelete: SetNull)
+  items       NewsletterItem[]
+
+  @@index([status])
+  @@map("newsletters")
+}
+
+model NewsletterItem {
+  id             String @id @default(cuid())
+  newsletterId   String @map("newsletter_id")
+  articleId      String @map("article_id")
+  summaryId      String @map("summary_id")
+  sortOrder      Int    @map("sort_order")
+  headline       String
+  summary        String
+  whyThisMatters String @map("why_this_matters")
+  sourceName     String @map("source_name")
+  sourceUrl      String @map("source_url")
+
+  newsletter Newsletter     @relation(fields: [newsletterId], references: [id], onDelete: Cascade)
+  article    Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  summaryRow ArticleSummary @relation(fields: [summaryId], references: [id], onDelete: Cascade)
+
+  @@unique([newsletterId, articleId])
+  @@index([newsletterId, sortOrder])
+  @@map("newsletter_items")
+}
+
+model Subscriber {
+  id             String           @id @default(cuid())
+  name           String
+  email          String           @unique
+  interestType   String           @map("interest_type")
+  marketLocation String?          @map("market_location")
+  consent        Boolean          @default(false)
+  status         SubscriberStatus @default(ACTIVE)
+  source         String           @default("public_site")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  @@index([interestType])
+  @@index([status])
+  @@map("subscribers")
+}
+
+model ExtractionRun {
+  id               String            @id @default(cuid())
+  sourceId         String?           @map("source_id")
+  status           ExtractionStatus
+  trigger          ExtractionTrigger @default(MANUAL)
+  startedAt        DateTime          @default(now()) @map("started_at")
+  finishedAt       DateTime?         @map("finished_at")
+  articlesFound    Int               @default(0) @map("articles_found")
+  articlesSaved    Int               @default(0) @map("articles_saved")
+  articlesRejected Int               @default(0) @map("articles_rejected")
+  errors           Json              @default("[]")
+  logs             Json              @default("[]")
+  createdById      String?           @map("created_by_id")
+
+  source    NewsSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  createdBy User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([startedAt])
+  @@map("extraction_runs")
+}
+
+model EmailTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  subject     String
+  previewText String   @map("preview_text")
+  html        String
+  plainText   String   @map("plain_text")
+  tone        String   @default("professional")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("email_templates")
+}
